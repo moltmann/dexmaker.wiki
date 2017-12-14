@@ -17,7 +17,7 @@ Still I wanted an interface that is
 
 I ended up with a method pair mockStatic/spyStatic that adds mocking to the static methods of a class.
 
-`OngoingStaticStubbing<MyClass> token = spyStatic(MyClass.class);`
+    OngoingStaticStubbing<MyClass> token = spyStatic(MyClass.class);
 
 The token is used to define the scope of the mocking. It is AutoCloseable so you can do:
 
@@ -32,25 +32,46 @@ I did not look into the following topics, but it might be worth considering:
 * Allow to restrict mocking to a certain (usually the current) thread to not impact code that is not tested. This feature does not need to be restricted to static mocking, but can also be used for object-mocking.
 * Allow to reset all StaticMockingInProgress’ via a method. This would simplify handling of failed tests. The user can just add the resetAll() method in @After. The implementation of that is trivial as all StaticMockingInProgress’ are known to the mockmaker.
 
-## Spying and doReturn(...)
+## doReturn(...)
 
-When spying on static methods with side effects, it would be nice if the the mocking could be set up similar as we do it for objects, i.e.:
+Static mocking has no mocked object to operate on, so `doReturn(...).when(mockedObject).aStaticMethod(...)` does not make sense.
 
-`doReturn(“mockedValue”).when(MyClass).aStaticMethod();`
+### Possible solutions
 
-Unfortunately the when(MyClass) statement is not valid Java. We might use.
+#### Use class as stand-in for mocked object
 
-`doReturn(“mockedValue”).when(MyClass.class).aStaticMethod();`
+At least on Android, java.lang.Class objects cannot be mocked. Hence `doReturn(“mockedValue”).when(MyClass.class).aStaticMethod()` clearly indicates that we want a static mocking not an object mocking.
 
 Now the compiler complains as aStaticMethod is not a method on the class object, hence we need to call
 
-`doReturn(“mockedValue”).when(MyClass.class).getMethod(“aStaticMethod”).invoke(null);`
+    doReturn(“mockedValue”).when(MyClass.class).getMethod(“aStaticMethod”).invoke(null);
 
 With method parameters this gets even uglier, i.e.
 
     doReturn("mockedValue").when(MyClass.class)
         .getMethod("aStaticMethod", new Class[]{Parameter1.class, String.class})
         .invoke(null, any(Parameter1.class), eq(“aRestriction”));
+
+#### Create temporary object just for calling static methods
+
+In Java you can call static methods on objects. E.g.
+
+     MyClass myObj = new MyClass();
+     myObj.aStaticMethod();
+
+So you could allow
+
+     doReturn(“mockedValue”).whenStatic(MyClass.class).aStaticMethod();
+
+if whenStatic is implemented as
+
+     public <T> T whenStatic(Class<T> mockedClass) {
+          return when(mock(mockedClass));
+     }
+
+I see the following issues with this approach:
+* Some IDEs (e.g. IntelliJ) flag calls to static methods on objects
+* Mockito has to be taught that the ongoing stubbing is for the static methods, not the temporary mock object
 
 # Implementation
 
